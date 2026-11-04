@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-VERSION=2.1.0
+VERSION=2.2.0
 
 git clone https://github.com/selkies-project/selkies
 cd selkies

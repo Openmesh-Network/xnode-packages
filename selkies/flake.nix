@@ -7,7 +7,7 @@
     inputs:
     let
       name = "selkies";
-      version = "2.1.0";
+      version = "2.2.0";
 
     in
 
@@ -20,7 +20,7 @@
             owner = "selkies-project";
             repo = "selkies";
             tag = version;
-            hash = "sha256-XZ+pi+r2Avck1RnAPQCmPIkYBYse+sVjI1/lfCwgkAs=";
+            hash = "sha256-Y72guWFn3+7mZTa7hSnM6WxwlYtICW2TzF5azmOZ0gs=";
           };
           selkies-web-core =
             (inputs.xnode-builders.language.javascript {
@@ -44,8 +44,12 @@
                   substituteInPlace $out/copy-core.js --replace-fail "../selkies-web-core/dist" "${selkies-web-core}/share/dist"
                   substituteInPlace $out/copy-assets.js --replace-fail "../selkies-web-core/dist" "${selkies-web-core}/share/dist"
 
-                  substituteInPlace $out/src/main.jsx --replace-fail "../.." "${src}/addons"
-                  substituteInPlace $out/src/components/* --replace "../../.." "${src}/addons"
+                  substituteInPlace $out/tsconfig.app.json --replace-fail ".." "${src}/addons/"
+
+                  substituteInPlace $out/src/main.tsx --replace-fail "../.." "${src}/addons"
+                  substituteInPlace $out/src/utils.ts --replace-fail "../.." "${src}/addons"
+                  substituteInPlace $out/src/panels/* --replace-quiet "../../.." "${src}/addons"
+                  substituteInPlace $out/src/state/* --replace-quiet "../../.." "${src}/addons"
                 '';
               };
               override.buildNpmPackage.env.SELKIES_INJECT = "1";
@@ -92,6 +96,7 @@
                   appendRunpaths = (old.appendRunpaths or [ ]) ++ [
                     "${pkgs.wayland}/lib"
                     "${pkgs.libva.out}/lib"
+                    "${pkgs.libGL}/lib"
                   ];
                   buildInputs = (old.buildInputs or [ ]) ++ [
                     pkgs.libgbm
@@ -107,31 +112,6 @@
         network = false;
         storage = false;
         userService = true;
-        options =
-          {
-            lib,
-            ...
-          }:
-          {
-            graphicalSession = {
-              option = {
-                type = lib.types.bool;
-                default = true;
-                example = false;
-                description = ''
-                  Run this service after (as part of) graphical-session.target
-                '';
-              };
-              does =
-                { value, service, ... }:
-                lib.mkIf value (service {
-                  wantedBy = lib.mkForce [ "graphical-session.target" ];
-                  partOf = [ "graphical-session.target" ];
-                  wants = [ "graphical-session.target" ];
-                  after = [ "graphical-session.target" ];
-                });
-            };
-          };
       };
     });
 }
