@@ -7,11 +7,9 @@
     inputs:
     let
       name = "selkies";
-      version = "2.2.0";
-
+      version = "2.2.1";
     in
-
-    (inputs.xnode-builders.language.python {
+    (inputs.xnode-builders.lib.builders.python {
       inherit name version;
       getArgs =
         { pkgs, ... }:
@@ -20,16 +18,16 @@
             owner = "selkies-project";
             repo = "selkies";
             tag = version;
-            hash = "sha256-Y72guWFn3+7mZTa7hSnM6WxwlYtICW2TzF5azmOZ0gs=";
+            hash = "sha256-RDfNzxcyqUI/tGWg7hi6gx8vesR3qPTOs0sCR0ktSS4=";
           };
           selkies-web-core =
-            (inputs.xnode-builders.language.javascript {
+            (inputs.xnode-builders.lib.builders.javascript {
               name = "selkies-web-core";
               inherit version;
               src = src + "/addons/selkies-web-core";
             }).packages.${pkgs.stdenv.hostPlatform.system}.default;
           selkies-dashboard =
-            (inputs.xnode-builders.language.javascript {
+            (inputs.xnode-builders.lib.builders.javascript {
               name = "selkies-dashboard";
               inherit version;
               src = pkgs.stdenv.mkDerivation {
