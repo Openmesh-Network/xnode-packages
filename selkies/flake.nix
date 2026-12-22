@@ -7,103 +7,125 @@
     inputs:
     let
       name = "selkies";
-      version = "2.2.1";
+      version = "2.3.1";
     in
-    (inputs.xnode-builders.lib.builders.python {
+    (inputs.xnode-builders.lib.builders.rust {
       inherit name version;
+      skipTests = true; # the test suite is not set up for the Nix sandbox
       getArgs =
         { pkgs, ... }:
         let
-          src = pkgs.fetchFromGitHub {
+          upstream = pkgs.fetchFromGitHub {
             owner = "selkies-project";
             repo = "selkies";
             tag = version;
-            hash = "sha256-RDfNzxcyqUI/tGWg7hi6gx8vesR3qPTOs0sCR0ktSS4=";
+            hash = "sha256-+T54UXIoqd7KVGVVzaxzVeKxzeezEkmE4UqlxOgyhsY=";
           };
-          selkies-web-core =
-            (inputs.xnode-builders.lib.builders.javascript {
-              name = "selkies-web-core";
-              inherit version;
-              src = src + "/addons/selkies-web-core";
-            }).packages.${pkgs.stdenv.hostPlatform.system}.default;
-          selkies-dashboard =
-            (inputs.xnode-builders.lib.builders.javascript {
-              name = "selkies-dashboard";
-              inherit version;
-              src = pkgs.stdenv.mkDerivation {
-                inherit version src;
-                name = "selkies-dashboard-src-with-web-core";
-                dontConfigure = true;
-                dontBuild = true;
-                installPhase = ''
-                  mkdir -p $out
-                  mv ./addons/selkies-dashboard/* $out
 
-                  substituteInPlace $out/copy-core.js --replace-fail "../selkies-web-core/dist" "${selkies-web-core}/share/dist"
-                  substituteInPlace $out/copy-assets.js --replace-fail "../selkies-web-core/dist" "${selkies-web-core}/share/dist"
+          modules =
+            dir:
+            pkgs.importNpmLock.buildNodeModules {
+              npmRoot = upstream + "/web/${dir}";
+              inherit (pkgs) nodejs;
+            };
 
-                  substituteInPlace $out/tsconfig.app.json --replace-fail ".." "${src}/addons/"
+          # Answers gendb.ts's requests with the nixpkgs copy of the controller DB
+          offlineFetch = pkgs.writeText "offline-fetch.mjs" ''
+            import fs from "node:fs";
+            const db = fs.readFileSync("${pkgs.sdl_gamecontrollerdb}/share/gamecontrollerdb.txt");
+            globalThis.fetch = async (url) =>
+              String(url).includes("/commits/")
+                ? Response.json({ sha: "0".repeat(40) })
+                : new Response(db);
+          '';
 
-                  substituteInPlace $out/src/main.tsx --replace-fail "../.." "${src}/addons"
-                  substituteInPlace $out/src/utils.ts --replace-fail "../.." "${src}/addons"
-                  substituteInPlace $out/src/panels/* --replace-quiet "../../.." "${src}/addons"
-                  substituteInPlace $out/src/state/* --replace-quiet "../../.." "${src}/addons"
-                '';
-              };
-              override.buildNpmPackage.env.SELKIES_INJECT = "1";
-            }).packages.${pkgs.stdenv.hostPlatform.system}.default;
+          # Same steps as scripts/ci/build-web.sh; the server embeds dist/web
+          src = pkgs.stdenv.mkDerivation {
+            name = "selkies-src-with-web-${version}";
+            src = upstream;
+            nativeBuildInputs = [ pkgs.nodejs ];
+            dontConfigure = true;
+            dontFixup = true;
+
+            buildPhase = ''
+              export HOME=$TMPDIR
+              cp -r ${modules "selkies-web-core"}/node_modules web/selkies-web-core/
+              cp -r ${modules "selkies-dashboard"}/node_modules web/selkies-dashboard/
+              chmod -R u+w web/*/node_modules
+
+              # --ignore-scripts skips postbuild (gendb.ts), which downloads
+              (cd web/selkies-web-core && npm run build --ignore-scripts)
+              (cd web/selkies-web-core && node --import ${offlineFetch} gendb.ts)
+              (cd web/selkies-dashboard && SELKIES_INJECT=1 npm run build)
+
+              mkdir -p dist
+              cp -r web/selkies-dashboard/dist dist/web
+              printf '%s' '{"name":"Selkies","short_name":"Selkies","display":"fullscreen","background_color":"#000000","theme_color":"#000000","icons":[{"src":"icon-512.png","type":"image/png","sizes":"512x512"}],"start_url":"."}' > dist/web/manifest.json
+              cp docs/assets/logo/icon-512x512.png dist/web/icon-512.png
+              cp docs/assets/logo/favicon.ico dist/web/favicon.ico
+              test -f dist/web/index.html
+              rm -rf web/*/node_modules web/*/dist
+            '';
+
+            installPhase = "cp -r . $out";
+          };
+
+          runtimeLibs = with pkgs; [
+            libGL
+            libgbm
+            libva
+            wayland
+            libxkbcommon
+            libpulseaudio
+            vulkan-loader
+            libx11
+            libxcb
+          ];
         in
         {
-          src = pkgs.stdenv.mkDerivation {
-            inherit version src;
-            name = "${name}-patched";
-            dontConfigure = true;
-            dontBuild = true;
-            installPhase = ''
-              mkdir -p $out
-              mv ./* $out
-              cp ${./uv.lock} $out/uv.lock
+          inherit src;
 
-              # https://github.com/selkies-project/selkies/blob/main/scripts/ci/build-web.sh
-              core=${selkies-web-core}/share/dist
-              dashboard=${selkies-dashboard}/share/dist
+          # Added to the runpath of every binary by xnode-builders
+          rpath = map (p: "${pkgs.lib.getLib p}/lib") runtimeLibs ++ [ "/run/opengl-driver/lib" ];
 
-              web=$out/src/selkies/selkies_web
-
-              rm -rf $web
-              cp -r $dashboard $web
-              chmod -R u+w $web
-
-              mkdir -p $web/src
-              cp $core/selkies-core.js $web/src/
-              cp $out/addons/universal-touch-gamepad/universalTouchGamepad.js $web/src/
-
-              printf '%s\n' '"""Bundled web client, served by the stream server as package data."""' > $web/__init__.py
-
-              printf '%s' '{"name":"Selkies","short_name":"Selkies","display":"fullscreen","background_color":"#000000","theme_color":"#000000","icons":[{"src":"icon-512.png","type":"image/png","sizes":"512x512"}],"start_url":"."}' > $web/manifest.json
-
-              cp $out/docs/assets/logo/icon-512x512.png $web/icon-512.png
-              cp $out/docs/assets/logo/favicon.ico $web/favicon.ico
-            '';
-          };
-
-          override = {
-            common.uv2nix.pythonSet.override = (
-              final: prev: {
-                pixelflux = prev.pixelflux.overrideAttrs (old: {
-                  appendRunpaths = (old.appendRunpaths or [ ]) ++ [
-                    "${pkgs.wayland}/lib"
-                    "${pkgs.libva.out}/lib"
-                    "${pkgs.libGL}/lib"
-                  ];
-                  buildInputs = (old.buildInputs or [ ]) ++ [
-                    pkgs.libgbm
-                    pkgs.pixman
-                    pkgs.libxkbcommon
-                  ];
-                });
-              }
-            );
+          override.common.crane.buildPackage = {
+            pname = name;
+            inherit version;
+            # Fetch git dependencies as fixed-output derivations, so evaluation needs no host git
+            cargoVendorDir = (inputs.xnode-builders.inputs.crane.mkLib pkgs).vendorCargoDeps {
+              inherit src;
+              outputHashes = {
+                "git+https://github.com/pop-os/cosmic-text?rev=b07cb90a872cb9fec7fea1c72d734f81907fe3ad#b07cb90a872cb9fec7fea1c72d734f81907fe3ad" =
+                  "sha256-QG9XYbOC1muER6nT/Ey+5oeI4MjWhUCdYaxNugcSlAM=";
+                "git+https://github.com/selkies-project/smithay?rev=08af580401ddaafda3353f0da6dc0c0558a4d884#08af580401ddaafda3353f0da6dc0c0558a4d884" =
+                  "sha256-EyY4Po+L052LaWyo6UGVKUF4XguCkDhTpgfwlQLsBf0=";
+              };
+            };
+            # The default source filter would drop dist/web, patches, headers, etc.
+            inherit src;
+            cargoExtraArgs = "--locked -p selkies -p selkies-desktop";
+            nativeBuildInputs = with pkgs; [
+              pkg-config
+              cmake
+              nasm
+              rustPlatform.bindgenHook
+            ];
+            dontUseCmakeConfigure = true;
+            buildInputs =
+              runtimeLibs
+              ++ (with pkgs; [
+                dav1d
+                libde265
+                libopus
+                libdrm
+                libinput
+                udev
+                pixman
+                x264
+                x265
+                libvpx
+                svt-av1
+              ]);
           };
         };
       module = {
